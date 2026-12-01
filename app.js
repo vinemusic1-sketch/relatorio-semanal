@@ -132,8 +132,7 @@ function save(report) {
     setStatus('Salvando neste dispositivo…');
     tx.oncomplete = () => setStatus('Salvo neste dispositivo');
     tx.onerror = tx.onabort = () => setStatus('Falha ao salvar. Confira o espaço disponível neste dispositivo.');
-    refreshWeeks();
-  } catch {
+    } catch {
     setStatus('Armazenamento local indisponível neste navegador.');
   }
 }
@@ -143,6 +142,7 @@ function refreshWeeks() {
   $('weeks').value = current.start;
 }
 function openWeek(date) {
+  flushAll();
   const start = friday(date);
   const previous = [...reports.values()].sort((a,b) => b.start.localeCompare(a.start));
   const defaults = Object.fromEntries(fields.map(([key,,value]) => {
@@ -169,10 +169,16 @@ function editField(label, value, type, onChange) {
   wrapper.append(input);
   return wrapper;
 }
-function persist(report) {
+const saveTimers = new Map();
+function flush(report) { if (!report || !saveTimers.has(report.start)) return; clearTimeout(saveTimers.get(report.start)); saveTimers.delete(report.start); save(report); }
+function persist(report, delayed=false) {
   reports.set(report.start,report);
-  save(report);
+  clearTimeout(saveTimers.get(report.start)); saveTimers.delete(report.start);
+  if(delayed) { saveTimers.set(report.start,setTimeout(()=>flush(report),700)); } else save(report);
 }
+function flushAll(){ for(const report of reports.values()) flush(report); }
+window.addEventListener('pagehide',flushAll);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flushAll();});
 function photoButton(title, camera, onFile) {
   const input = create('input');
   input.type = 'file';
@@ -233,13 +239,15 @@ function refreshSlot(slot) {
   if (sheet.slot === slot) sheet.sync();
 }
 // Campos preenchidos automaticamente podem ser trocados por uma leitura melhor; os digitados, nunca.
+let editRefreshTimer;
 function userChange(slot,report,key,value) {
   slot[key] = value;
   slot.auto ??= {};
   slot.auto[key] = false;
   if (key !== 'date' && !slot.date) setAuto(slot,'date',iso(new Date()),'today');
-  persist(report);
-  cellUpdaters.get(slot)?.();formUpdater();
+  persist(report,true);
+  clearTimeout(editRefreshTimer);
+  editRefreshTimer=setTimeout(()=>{cellUpdaters.get(slot)?.();if(current===report)formUpdater();},250);
 }
 async function readStamp(slot,report,photo,version,manual=false) {
   const state = stateOf(slot);
@@ -328,6 +336,7 @@ function choosePhoto(file) {
   sheet.open(slot,report,label);
 }
 function askPhoto(slot,report,label,camera=false) {
+  if(!slot.image && !slot.date){setAuto(slot,'date',iso(new Date()),'today');persist(report,true);}
   photoTarget = {slot,report,label};
   openCamera({place:slot.place || lastValue('place',report,slot),company:slot.company || lastValue('company',report,slot),owner:report.details.owner || ''},(file,capture)=>{addPhoto(slot,report,file,capture);sheet.open(slot,report,label)},()=>cameraInput.click(),()=>pickerInput.click());
 }
@@ -392,8 +401,8 @@ const sheet = (() => {
   tools.className = 'actions tools';
   const change = create('button','Trocar foto');
   const camera = create('button','Câmera Timestamp');
-  const original = create('button','Salvar original');
-  original.onclick=()=>{if(api.slot?.image?.original)download(new File([api.slot.image.original],'foto-original.png',{type:'image/png'}));};
+  const original = create('button','Salvar foto na galeria');
+  original.onclick=()=>{if(api.slot?.image)savePhoto(api.slot.image);};
   const read = create('button','Ler carimbo');
   const copy = create('button','Copiar carimbo para descrição');
   const remove = create('button','Remover foto');
@@ -438,18 +447,18 @@ const sheet = (() => {
         if (all || document.activeElement !== inputs[key]) inputs[key].value = slot[key] ?? (key === 'date' ? iso(new Date()) : '');
       }
       preview.hidden = !slot.image;
-      if (slot.image) preview.src = slot.image.url; else preview.removeAttribute('src');
+      if (slot.image) {if(preview.getAttribute('src')!==slot.image.url)preview.src = slot.image.url;} else preview.removeAttribute('src');
       status.textContent = state.message;
       status.hidden = !state.message;
       read.hidden = remove.hidden = !slot.image;
-      original.hidden = !slot.image?.original;
+      original.hidden = !slot.image;
       read.disabled = state.reading;
       copy.hidden = !(state.text || slot.image?.stampText || slot.image?.stampDescription);
       change.textContent = slot.image ? 'Trocar foto' : 'Escolher foto';
     }
   };
-  close.onclick = () => dialog.close();
-  dialog.addEventListener('close',() => { api.slot = null; });
+  close.onclick = () => {flush(api.report);dialog.close();};
+  dialog.addEventListener('close',() => { if(api.slot){cellUpdaters.get(api.slot)?.();formUpdater();flush(api.report);} api.slot = null; });
   dialog.addEventListener('click',event => { if (event.target === dialog) dialog.close(); });
   change.onclick = () => askPhoto(api.slot,api.report,title.textContent);
   camera.onclick = () => askPhoto(api.slot,api.report,title.textContent,true);
@@ -607,8 +616,8 @@ function renderEditor() {
       try { localStorage.setItem(headerKey, JSON.stringify(headerDefaults)); } catch {}
     }
     $('ownerSummary').textContent = report.details.owner?.trim() ? ' · '+report.details.owner.trim() : '';
-    persist(report);
-    formUpdater();
+    persist(report,true);
+    clearTimeout(editRefreshTimer);editRefreshTimer=setTimeout(()=>{if(current===report)formUpdater();},250);
   })));
   $('pages').replaceChildren(livePage(null,-1,report),...report.pages.map((page,index) => livePage(page,index,report)));
 }
@@ -626,6 +635,7 @@ $('view').onclick = async () => {
   $('view').disabled = true;
   try {
     await Promise.all(pending);
+    flushAll();
     const report = structuredClone(current);
     while (report.pages.length > 1 && report.pages.at(-1).every(slot =>
       !slot.image && ![slot.date,slot.company,slot.place,slot.description,slot.activity,slot.progress,slot.serviceProgress].some(value => String(value ?? '').trim()))) {
@@ -639,7 +649,7 @@ $('view').onclick = async () => {
     fixedWordFile = null;
     try {
       wordFile = await makeEditableWord(report,period(report.start),fmt,name+'-Editavel');
-      fixedWordFile = makeWord(sheets,pageImages,name+'-Layout-Fixo');
+
     } catch (error) {
       $('exportStatus').textContent = 'Word indisponível: '+error.message;
     }
@@ -653,8 +663,7 @@ $('view').onclick = async () => {
       return page;
     }));
     if(wordFile)$('exportStatus').textContent = '';
-    $('word').disabled=$('shareWord').disabled=!wordFile;
-    $('wordFixed').disabled=!fixedWordFile;
+    $('shareWord').disabled=!wordFile;
     $('editor').hidden = true;
     $('preview').hidden = false;
     scrollTo(0,0);
@@ -665,7 +674,12 @@ $('view').onclick = async () => {
   }
 };
 $('back').onclick = () => { $('preview').hidden = true; $('editor').hidden = false; };
-$('print').onclick = () => {if(!pdfFile)return;const url=URL.createObjectURL(pdfFile);const a=create('a');a.href=url;a.target='_blank';a.rel='noopener';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),120000);$('exportStatus').textContent='PDF aberto para impressão. No iPhone, use Compartilhar > Imprimir.';};
+
+async function savePhoto(photo){
+  const raw=atob(photo.url.split(',')[1]);const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));const file=new File([bytes],'BRAVA-'+Date.now()+'.jpg',{type:'image/jpeg'});
+  if(navigator.canShare?.({files:[file]})){try{await navigator.share({files:[file]});return;}catch(e){if(e.name==='AbortError')return;}}
+  download(file);
+}
 function download(file) {
   const link = create('a');
   link.href = URL.createObjectURL(file);
@@ -682,10 +696,9 @@ async function share(file) {
   download(file);
   $('exportStatus').textContent = 'Arquivo baixado para compartilhar pelo gerenciador de arquivos.';
 }
-$('word').onclick = () => download(wordFile);
-$('pdf').onclick = () => download(pdfFile);
+
 $('shareWord').onclick = () => share(wordFile);
-$('wordFixed').onclick = () => share(fixedWordFile);
+
 $('sharePdf').onclick = () => share(pdfFile);
 try {
   const req = indexedDB.open('rl-registro-semanal',1);
