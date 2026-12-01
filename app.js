@@ -710,7 +710,9 @@ saveBackup.onclick=async()=>{
   if(!eligible)return;
   try{
     await Promise.all(pending);flushAll();
-    const payload=JSON.stringify({format:'brava-report',version:1,report:current},(key,value)=>value instanceof Blob?undefined:value);
+    const snapshot=structuredClone(current);
+    for(const slot of snapshot.pages.flat()){if(slot.image?.original instanceof Blob){const blob=slot.image.original;slot.image.original={backupBlob:true,type:blob.type,bytes:Array.from(new Uint8Array(await blob.arrayBuffer()))};}}
+    const payload=JSON.stringify({format:'brava-report',version:1,report:snapshot});
     const file=new File([payload],'BRAVA-'+current.start+'.brava.json',{type:'application/json'});
     await share(file);
     setStatus('Cópia do relatório preparada. Guarde o arquivo em local seguro.');
@@ -722,6 +724,7 @@ backupInput.onchange=async()=>{
   try{
     const data=JSON.parse(await file.text());const report=data.report;
     if(data.format!=='brava-report'||data.version!==1||!report||!/^\d{4}-\d{2}-\d{2}$/.test(report.start)||!report.details||!Array.isArray(report.pages)||!report.pages.length||!report.pages.every(p=>Array.isArray(p)&&p.length===4&&p.every(s=>s&&typeof s==='object'&&(!s.image||typeof s.image.url==='string'&&s.image.url.startsWith('data:image/')))))throw Error('Arquivo de relatório inválido');
+    for(const slot of report.pages.flat()){const original=slot.image?.original;if(original?.backupBlob){if(!Array.isArray(original.bytes))throw Error('Foto original inválida');slot.image.original=new Blob([Uint8Array.from(original.bytes)],{type:original.type||'image/png'});}}
     if(reports.has(report.start)&&!confirm('Já existe um relatório desta semana. Deseja substituí-lo? Salve uma cópia do existente antes de confirmar.'))return;
     await Promise.all(pending);flushAll();
     const tx=db.transaction('reports','readwrite');
