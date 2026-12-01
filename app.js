@@ -389,6 +389,32 @@ const sheet = (() => {
   };
   const description = field('Descrição da atividade','description','textarea');
   const activity = field('Atividade (título)','activity','text');
+  const reuse=create('select');reuse.setAttribute('aria-label','Histórico de atividades');
+  const historical=()=>{
+    const list=[];
+    for(const report of [...reports.values()].sort((a,b)=>b.start.localeCompare(a.start))){
+      for(const slot of report.pages.flat().slice().reverse()){
+        if(slot===api.slot||!slot.activity?.trim())continue;
+        list.push({slot,report});
+      }
+    }
+    return list.sort((a,b)=>b.report.start.localeCompare(a.report.start)||(b.slot.progressUpdated||0)-(a.slot.progressUpdated||0));
+  };
+  let choices=[];
+  function fillHistory(){
+    choices=historical();
+    reuse.replaceChildren(new Option('Selecionar atividade do histórico…',''),...choices.map(({slot,report},i)=>new Option(slot.activity+' · '+fmt(slot.date||report.start)+' · '+(slot.description||'').slice(0,65)+' · '+(slot.progress===''||slot.progress==null?'—':slot.progress+'%'),String(i))));
+  }
+  reuse.onfocus=fillHistory;
+  reuse.onchange=()=>{
+    if(reuse.value===''||!api.slot)return;
+    const previous=choices[Number(reuse.value)]?.slot;if(!previous)return;
+    const keys=['activity','description','progress','serviceProgress'];
+    if(keys.some(k=>String(api.slot[k]??'').trim())&&!confirm('Usar título, descrição e avanços deste registro histórico nos campos atuais?')){reuse.value='';return;}
+    for(const key of keys){userChange(api.slot,api.report,key,String(previous[key]??''));}
+    api.sync(true);reuse.value='';
+  };
+  activity.append(reuse);
   const progress = field('Avanço da atividade (%)','progress','number');
   inputs.progress.min='0'; inputs.progress.max='100'; inputs.progress.step='1'; inputs.progress.inputMode='numeric'; inputs.progress.placeholder='Não informado';
   inputs.progress.addEventListener('change',()=>{if(api.slot){const v=inputs.progress.value;const normalized=v===''?'':String(Math.max(0,Math.min(100,Math.round(Number(v)))));inputs.progress.value=normalized;userChange(api.slot,api.report,'progress',normalized);}});
@@ -436,6 +462,7 @@ const sheet = (() => {
       api.slot = slot; api.report = report;
       title.textContent = label;
       api.sync(true);
+      fillHistory();
       if (!dialog.open) dialog.showModal();
       fitEditor();
     },
