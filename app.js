@@ -700,6 +700,36 @@ async function share(file) {
 $('shareWord').onclick = () => share(wordFile);
 
 $('sharePdf').onclick = () => share(pdfFile);
+const backupActions=create('div');backupActions.className='actions';
+const saveBackup=create('button','Salvar relatório');
+const openBackup=create('button','Abrir relatório');
+const backupInput=create('input');backupInput.type='file';backupInput.accept='.brava,.json,application/json';backupInput.hidden=true;
+backupActions.append(saveBackup,openBackup,backupInput);
+$('editor').querySelector('.panel').append(backupActions);
+saveBackup.onclick=async()=>{
+  if(!eligible)return;
+  try{
+    await Promise.all(pending);flushAll();
+    const payload=JSON.stringify({format:'brava-report',version:1,report:current},(key,value)=>value instanceof Blob?undefined:value);
+    const file=new File([payload],'BRAVA-'+current.start+'.brava.json',{type:'application/json'});
+    await share(file);
+    setStatus('Cópia do relatório preparada. Guarde o arquivo em local seguro.');
+  }catch(e){setStatus('Falha ao exportar relatório: '+e.message);}
+};
+openBackup.onclick=()=>backupInput.click();
+backupInput.onchange=async()=>{
+  const file=backupInput.files[0];backupInput.value='';if(!file||!eligible)return;
+  try{
+    const data=JSON.parse(await file.text());const report=data.report;
+    if(data.format!=='brava-report'||data.version!==1||!report||!/^\d{4}-\d{2}-\d{2}$/.test(report.start)||!report.details||!Array.isArray(report.pages)||!report.pages.length||!report.pages.every(p=>Array.isArray(p)&&p.length===4&&p.every(s=>s&&typeof s==='object'&&(!s.image||typeof s.image.url==='string'&&s.image.url.startsWith('data:image/')))))throw Error('Arquivo de relatório inválido');
+    if(reports.has(report.start)&&!confirm('Já existe um relatório desta semana. Deseja substituí-lo? Salve uma cópia do existente antes de confirmar.'))return;
+    await Promise.all(pending);flushAll();
+    const tx=db.transaction('reports','readwrite');
+    const done=new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('Falha no armazenamento'));});
+    tx.objectStore('reports').put(report);await done;
+    reports.set(report.start,report);openWeek(report.start);setStatus('Relatório importado com sucesso.');
+  }catch(e){setStatus('Não foi possível abrir o relatório: '+e.message);}
+};
 try {
   const req = indexedDB.open('rl-registro-semanal',1);
   req.onupgradeneeded = () => req.result.createObjectStore('reports',{keyPath:'start'});
