@@ -389,31 +389,40 @@ const sheet = (() => {
   };
   const description = field('Descrição da atividade','description','textarea');
   const activity = field('Atividade (título)','activity','text');
-  const reuse=create('select');reuse.setAttribute('aria-label','Histórico de atividades');
-  const historical=()=>{
-    const list=[];
-    for(const report of [...reports.values()].sort((a,b)=>b.start.localeCompare(a.start))){
-      for(const slot of report.pages.flat().slice().reverse()){
-        if(slot===api.slot||!slot.activity?.trim())continue;
-        list.push({slot,report});
-      }
-    }
-    return list.sort((a,b)=>b.report.start.localeCompare(a.report.start)||(b.slot.progressUpdated||0)-(a.slot.progressUpdated||0));
-  };
-  let choices=[];
+  const reuse=create('select');reuse.setAttribute('aria-label','Histórico de títulos');
+  const reuseDescription=create('select');reuseDescription.setAttribute('aria-label','Histórico de descrições');
+  const historical=()=>[...reports.values()].sort((a,b)=>b.start.localeCompare(a.start)).flatMap(report=>report.pages.flat().slice().reverse()).filter(slot=>slot!==api.slot);
+  let titles=[], descriptions=[];
   function fillHistory(){
-    choices=historical();
-    reuse.replaceChildren(new Option('Selecionar atividade do histórico…',''),...choices.map(({slot,report},i)=>new Option(slot.activity+' · '+fmt(slot.date||report.start)+' · '+(slot.description||'').slice(0,65)+' · '+(slot.progress===''||slot.progress==null?'—':slot.progress+'%'),String(i))));
+    const rows=historical();
+    const unique=(items,key)=>[...new Map(items.filter(x=>x[key]?.trim()).reverse().map(x=>[x[key].trim().toLocaleLowerCase('pt-BR'),x])).values()].reverse();
+    titles=unique(rows,'activity');
+    const title=api.slot?.activity?.trim().toLocaleLowerCase('pt-BR');
+    const matching=title?rows.filter(x=>x.activity?.trim().toLocaleLowerCase('pt-BR')===title):rows;
+    descriptions=unique(matching,'description');
+    reuse.replaceChildren(new Option('Escolher título anterior…',''),...titles.map((slot,i)=>new Option(slot.activity,String(i))));
+    reuseDescription.replaceChildren(new Option('Escolher descrição anterior…',''),...descriptions.map((slot,i)=>new Option(slot.description,String(i))));
   }
   reuse.onfocus=fillHistory;
+  reuseDescription.onfocus=fillHistory;
   reuse.onchange=()=>{
     if(reuse.value===''||!api.slot)return;
-    const previous=choices[Number(reuse.value)]?.slot;if(!previous)return;
-    const keys=['activity','description','progress','serviceProgress'];
-    if(keys.some(k=>String(api.slot[k]??'').trim())&&!confirm('Usar título, descrição e avanços deste registro histórico nos campos atuais?')){reuse.value='';return;}
-    for(const key of keys){userChange(api.slot,api.report,key,String(previous[key]??''));}
-    api.sync(true);reuse.value='';
+    const previous=titles[Number(reuse.value)];if(!previous)return;
+    userChange(api.slot,api.report,'activity',previous.activity);
+    if(['progress','serviceProgress'].some(k=>previous[k]!=null&&previous[k]!=='')){
+      if(confirm('Recuperar também os percentuais anteriores desta atividade?')){
+        for(const key of ['progress','serviceProgress'])userChange(api.slot,api.report,key,String(previous[key]??''));
+      }
+    }
+    api.sync(true);fillHistory();
   };
+  reuseDescription.onchange=()=>{
+    if(reuseDescription.value===''||!api.slot)return;
+    const previous=descriptions[Number(reuseDescription.value)];if(!previous)return;
+    userChange(api.slot,api.report,'description',previous.description);
+    api.sync(true);reuseDescription.value='';
+  };
+  description.append(reuseDescription);
   activity.append(reuse);
   const progress = field('Avanço da atividade (%)','progress','number');
   inputs.progress.min='0'; inputs.progress.max='100'; inputs.progress.step='1'; inputs.progress.inputMode='numeric'; inputs.progress.placeholder='Não informado';
