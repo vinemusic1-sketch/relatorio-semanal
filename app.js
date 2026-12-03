@@ -1,5 +1,5 @@
 import { openCamera } from './camera.js?v=29';
-import { renderSheets, makePDF, makeWord, makeEditableWord, projectProgress } from './exports.js?v=51';
+import { renderSheets, makePDF, makeWord, makeEditableWord, projectProgress, groupedPages } from './exports.js?v=52';
 const $ = id => document.getElementById(id);
 const create = (tag, text) => {
   const element = document.createElement(tag);
@@ -556,7 +556,7 @@ function formBlock(report) {
       cell('Tipo de Evidência:','l'),cell('( X ) '+(d.evidence || 'Foto / Imagem'),'span3'),
       cell('Descrição da ação: '+(d.summary || ''),'span2'),cell('Período: de '+period(report.start),'span2'));
   };
-  const chart=create('div');chart.className='lp-project-chart';const refresh=()=>{const data=projectProgress(report);chart.hidden=false;chart.replaceChildren(create('b','AVANÇO FÍSICO — MÉDIA DAS DISCIPLINAS INFORMADAS'));if(!data.length)chart.append(create('p','Nenhuma atividade registrada.'));for(const item of data){const row=create('section');row.className='lp-summary-item';const head=create('div');head.append(create('b',item.name),create('b',item.value===null?'Não informado':item.value+'%'));row.append(head);if(item.value!==null){const track=create('span');track.className='lp-progress-track';const fill=create('span');fill.className='lp-progress-fill';fill.style.width=item.value+'%';track.append(fill);row.append(track);}row.append(create('small',item.count+' registros fotográficos'));chart.append(row);}const totals=create('section');totals.className='lp-summary-totals';for(const [n,v] of [['Projetos',data.filter(p=>p.summary).length],['Fotografias',report.pages.flat().filter(s=>s.image).length],['Concluídas',data.filter(s=>s.summary&&s.value===100).length]]){const c=create('span');c.append(create('b',String(v)),create('small',n));totals.append(c);}chart.append(totals);};formUpdater=()=>{update();refresh();};
+  const chart=create('div');chart.className='lp-project-chart';const refresh=()=>{const data=projectProgress(report);chart.hidden=false;chart.replaceChildren(create('b','RESUMO FÍSICO — DISCIPLINAS INFORMADAS'));if(!data.length)chart.append(create('p','Nenhuma atividade registrada.'));for(const item of [{name:'AVANÇO GERAL DOS PROJETOS',heading:true},...data.filter(x=>x.summary),{name:'AVANÇO POR DISCIPLINA',heading:true},...data.filter(x=>!x.summary)]){if(item.heading){const h=create('h3',item.name);h.style.cssText='background:#190A60;color:#fff;padding:8px;border-radius:5px;margin:8px 0';chart.append(h);continue;}const row=create('section');row.className='lp-summary-item';const head=create('div');head.append(create('b',item.name),create('b',item.value===null?'Não informado':item.value+'%'));row.append(head);if(item.value!==null){const track=create('span');track.className='lp-progress-track';const fill=create('span');fill.className='lp-progress-fill';fill.style.width=item.value+'%';track.append(fill);row.append(track);}row.append(create('small',item.count+' registros fotográficos'));chart.append(row);}const totals=create('section');totals.className='lp-summary-totals';for(const [n,v] of [['Projetos',data.filter(p=>p.summary).length],['Fotografias',report.pages.flat().filter(s=>s.image).length],['Concluídas',data.filter(s=>s.summary&&s.value===100).length]]){const c=create('span');c.append(create('b',String(v)),create('small',n));totals.append(c);}chart.append(totals);};formUpdater=()=>{update();refresh();};
   update();
   refresh();const group=create('div');group.append(wrap,chart);return group;
 }
@@ -627,6 +627,7 @@ function livePage(page,pageIndex,report) {
   const sheetEl = create('article');
   sheetEl.className = 'live-page';
   sheetEl.append(pageHeader());
+  if(pageIndex>=0){const first=page.find(s=>s.activity||s.discipline);if(first){const h=create('div',(first.activity||'Projeto não identificado')+' · '+(first.discipline||'Sem disciplina'));h.style.cssText='background:#190A60;color:#CEFF00;padding:8px;text-align:center;font-weight:bold;border-radius:5px;margin:8px 0';sheetEl.append(h);}}
   if (pageIndex === -1) sheetEl.append(formBlock(report));
   const frame = create('div');
   frame.className = 'lp-frame';
@@ -646,6 +647,7 @@ function livePage(page,pageIndex,report) {
 }
 function renderEditor() {
   const report = current;
+  report.pages=groupedPages(report,true);
   $('ownerSummary').textContent = report.details.owner?.trim() ? ' · '+report.details.owner.trim() : '';
   if (!report.details.owner?.trim()) $('header').open = true;
   $('fields').replaceChildren(...fields.map(([key,label]) => editField(label,report.details[key],key === 'reportDate' ? 'date' : 'text',value => {
@@ -688,6 +690,7 @@ $('view').onclick = async () => {
     await Promise.all(pending);
     flushAll();
     const report = structuredClone(current);
+    report.pages=groupedPages(report);
     while (report.pages.length > 1 && report.pages.at(-1).every(slot =>
       !slot.image && ![slot.date,slot.company,slot.place,slot.description,slot.activity,slot.progress,slot.serviceProgress].some(value => String(value ?? '').trim()))) {
       report.pages.pop();
