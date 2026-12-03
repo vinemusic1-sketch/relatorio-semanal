@@ -1,5 +1,5 @@
 import { openCamera } from './camera.js?v=29';
-import { renderSheets, makePDF, makeWord, makeEditableWord, projectProgress } from './exports.js?v=46';
+import { renderSheets, makePDF, makeWord, makeEditableWord, projectProgress } from './exports.js?v=51';
 const $ = id => document.getElementById(id);
 const create = (tag, text) => {
   const element = document.createElement(tag);
@@ -12,7 +12,7 @@ const fields = [
   ['owner','Responsável pela ação',''], ['reportDate','Data',''], ['evidence','Tipo de evidência','Foto / Imagem'],
   ['summary','Descrição da ação','Registro Semanal de Atividades']
 ];
-const emptyPage = () => Array.from({length:4}, () => ({date:'', company:'', place:'', description:'', activity:'', progress:'', serviceProgress:'', image:null}));
+const emptyPage = () => Array.from({length:4}, () => ({date:'', company:'', place:'', description:'', activity:'', discipline:'', progress:'', serviceProgress:'', image:null}));
 const iso = d => [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 const parse = d => new Date(d+'T12:00:00');
 const fmt = d => d ? d.split('-').reverse().join('/') : '';
@@ -242,6 +242,7 @@ function refreshSlot(slot) {
 let editRefreshTimer;
 function userChange(slot,report,key,value) {
   slot[key] = value;
+  if(key==='progress'){const stamp=Date.now();for(const other of report.pages.flat()){if(other===slot||(slot.activity&&other.activity===slot.activity&&(other.discipline||'')===(slot.discipline||''))){other.progress=value;other.progressUpdated=stamp;cellUpdaters.get(other)?.();}}}
   slot.auto ??= {};
   slot.auto[key] = false;
   if (key !== 'date' && !slot.date) setAuto(slot,'date',iso(new Date()),'today');
@@ -388,7 +389,7 @@ const sheet = (() => {
     return wrapper;
   };
   const description = field('Descrição da atividade','description','textarea');
-  const activity = field('Atividade (título)','activity','text');
+  const activity = field('Projeto (título)','activity','text');
   const reuse=create('select');reuse.setAttribute('aria-label','Histórico de títulos');
   const reuseDescription=create('select');reuseDescription.setAttribute('aria-label','Histórico de descrições');
   const historical=()=>[...reports.values()].sort((a,b)=>b.start.localeCompare(a.start)).flatMap(report=>report.pages.flat().slice().reverse()).filter(slot=>slot!==api.slot);
@@ -398,7 +399,7 @@ const sheet = (() => {
     const unique=(items,key)=>[...new Map(items.filter(x=>x[key]?.trim()).reverse().map(x=>[x[key].trim().toLocaleLowerCase('pt-BR'),x])).values()].reverse();
     titles=unique(rows,'activity');
     const title=api.slot?.activity?.trim().toLocaleLowerCase('pt-BR');
-    const matching=title?rows.filter(x=>x.activity?.trim().toLocaleLowerCase('pt-BR')===title):rows;
+    const matching=title?rows.filter(x=>x.activity?.trim().toLocaleLowerCase('pt-BR')===title&&(!api.slot?.discipline||x.discipline===api.slot.discipline)):rows;
     descriptions=unique(matching,'description');
     reuse.replaceChildren(new Option('Escolher título anterior…',''),...titles.map((slot,i)=>new Option(slot.activity,String(i))));
     reuseDescription.replaceChildren(new Option('Escolher descrição anterior…',''),...descriptions.map((slot,i)=>new Option(slot.description,String(i))));
@@ -409,9 +410,10 @@ const sheet = (() => {
     if(reuse.value===''||!api.slot)return;
     const previous=titles[Number(reuse.value)];if(!previous)return;
     userChange(api.slot,api.report,'activity',previous.activity);
-    if(['progress','serviceProgress'].some(k=>previous[k]!=null&&previous[k]!=='')){
+    userChange(api.slot,api.report,'discipline',previous.discipline||'');
+    if(['progress'].some(k=>previous[k]!=null&&previous[k]!=='')){
       if(confirm('Recuperar também os percentuais anteriores desta atividade?')){
-        for(const key of ['progress','serviceProgress'])userChange(api.slot,api.report,key,String(previous[key]??''));
+        for(const key of ['progress'])userChange(api.slot,api.report,key,String(previous[key]??''));
       }
     }
     api.sync(true);fillHistory();
@@ -424,7 +426,8 @@ const sheet = (() => {
   };
   description.append(reuseDescription);
   activity.append(reuse);
-  const progress = field('Avanço da atividade (%)','progress','number');
+  const discipline=field('Disciplina','discipline','text');const disciplineList=create('datalist');disciplineList.id='discipline-options';for(const name of ['Elétrica','Instrumentação','Civil','Mecânica','Automação','Outra'])disciplineList.append(new Option(name,name));inputs.discipline.setAttribute('list',disciplineList.id);discipline.append(disciplineList);
+  const progress = field('Avanço da disciplina (%)','progress','number');
   inputs.progress.min='0'; inputs.progress.max='100'; inputs.progress.step='1'; inputs.progress.inputMode='numeric'; inputs.progress.placeholder='Não informado';
   inputs.progress.addEventListener('change',()=>{if(api.slot){const v=inputs.progress.value;const normalized=v===''?'':String(Math.max(0,Math.min(100,Math.round(Number(v)))));inputs.progress.value=normalized;userChange(api.slot,api.report,'progress',normalized);}});
   const grid = create('div');
@@ -443,7 +446,7 @@ const sheet = (() => {
   const remove = create('button','Remover foto');
   tools.append(change,camera,original,read,copy,remove);
   const content=create('div');content.className='edit-content';
-  const service=field('Avanço do serviço (%)','serviceProgress','number');Object.assign(inputs.serviceProgress,{min:'0',max:'100',step:'1',inputMode:'numeric',placeholder:'Não informado'});content.append(preview,status,grid,place,activity,progress,description,service,tools);
+  const service=field('Avanço do serviço (%)','serviceProgress','number');Object.assign(inputs.serviceProgress,{min:'0',max:'100',step:'1',inputMode:'numeric',placeholder:'Não informado'});content.append(preview,status,grid,place,activity,discipline,progress,description,service,tools);
   dialog.append(head,content);
   const viewport=window.visualViewport;
   function fitEditor(){
@@ -479,7 +482,7 @@ const sheet = (() => {
       const slot = api.slot;
       if (!slot) return;
       const state = stateOf(slot);
-      for (const key of ['date','company','place','description','activity','progress','serviceProgress']) {
+      for (const key of ['date','company','place','description','activity','discipline','progress','serviceProgress']) {
         if (all || document.activeElement !== inputs[key]) inputs[key].value = slot[key] ?? (key === 'date' ? iso(new Date()) : '');
       }
       preview.hidden = !slot.image;
@@ -553,7 +556,7 @@ function formBlock(report) {
       cell('Tipo de Evidência:','l'),cell('( X ) '+(d.evidence || 'Foto / Imagem'),'span3'),
       cell('Descrição da ação: '+(d.summary || ''),'span2'),cell('Período: de '+period(report.start),'span2'));
   };
-  const chart=create('div');chart.className='lp-project-chart';const refresh=()=>{const data=projectProgress(report);chart.hidden=false;chart.replaceChildren(create('b','AVANÇO FÍSICO DOS PROJETOS'));if(!data.length)chart.append(create('p','Nenhuma atividade registrada.'));for(const item of data){const row=create('section');row.className='lp-summary-item';const head=create('div');head.append(create('b',item.name),create('b',item.value===null?'Não informado':item.value+'%'));row.append(head);if(item.value!==null){const track=create('span');track.className='lp-progress-track';const fill=create('span');fill.className='lp-progress-fill';fill.style.width=item.value+'%';track.append(fill);row.append(track);}row.append(create('small',item.count+' registros fotográficos'));chart.append(row);}const totals=create('section');totals.className='lp-summary-totals';for(const [n,v] of [['Atividades',data.length],['Fotografias',report.pages.flat().filter(s=>s.image).length],['Concluídas',data.filter(s=>s.value===100).length]]){const c=create('span');c.append(create('b',String(v)),create('small',n));totals.append(c);}chart.append(totals);};formUpdater=()=>{update();refresh();};
+  const chart=create('div');chart.className='lp-project-chart';const refresh=()=>{const data=projectProgress(report);chart.hidden=false;chart.replaceChildren(create('b','AVANÇO FÍSICO — MÉDIA DAS DISCIPLINAS INFORMADAS'));if(!data.length)chart.append(create('p','Nenhuma atividade registrada.'));for(const item of data){const row=create('section');row.className='lp-summary-item';const head=create('div');head.append(create('b',item.name),create('b',item.value===null?'Não informado':item.value+'%'));row.append(head);if(item.value!==null){const track=create('span');track.className='lp-progress-track';const fill=create('span');fill.className='lp-progress-fill';fill.style.width=item.value+'%';track.append(fill);row.append(track);}row.append(create('small',item.count+' registros fotográficos'));chart.append(row);}const totals=create('section');totals.className='lp-summary-totals';for(const [n,v] of [['Projetos',data.filter(p=>p.summary).length],['Fotografias',report.pages.flat().filter(s=>s.image).length],['Concluídas',data.filter(s=>s.summary&&s.value===100).length]]){const c=create('span');c.append(create('b',String(v)),create('small',n));totals.append(c);}chart.append(totals);};formUpdater=()=>{update();refresh();};
   update();
   refresh();const group=create('div');group.append(wrap,chart);return group;
 }
@@ -597,7 +600,7 @@ function liveCell(slot,index,pageIndex,report) {
     meta.replaceChildren(day,company);
     const location = create('span','Local: '+(slot.place || '')); location.className='lp-location';
     band.replaceChildren(location);
-    if(slot.activity?.trim()){const title=create('span','Atividade: '+slot.activity);title.className='lp-activity';band.append(title);}
+    if(slot.activity?.trim()){const title=create('span','Projeto: '+slot.activity+(slot.discipline?' · '+slot.discipline:''));title.className='lp-activity';band.append(title);}
     if(slot.progress!==undefined && slot.progress!==null && slot.progress!=='' && Number.isFinite(Number(slot.progress))){
       const p=Math.max(0,Math.min(100,Number(slot.progress)));
       const row=create('span');row.className='lp-progress';
@@ -659,6 +662,18 @@ function renderEditor() {
 }
 $('date').onchange = () => { if (eligible && $('date').value) openWeek($('date').value); };
 $('weeks').onchange = () => { if (eligible) openWeek($('weeks').value); };
+const projectPanel=create('section');projectPanel.className='panel';
+const projectTitle=create('input');projectTitle.placeholder='Título do projeto';projectTitle.setAttribute('aria-label','Título do projeto');
+const projectNames=create('datalist');projectNames.id='project-names';projectTitle.setAttribute('list',projectNames.id);
+const projectDisc=create('select');for(const d of ['Elétrica','Instrumentação','Civil','Mecânica','Automação','Outra'])projectDisc.append(new Option(d,d));
+const projectPct=create('input');Object.assign(projectPct,{type:'number',min:'0',max:'100',placeholder:'Avanço da disciplina (%)'});
+const projectAdd=create('button','Inserir projeto / adicionar duas fotos');projectAdd.type='button';
+projectPanel.append(create('h2','Projetos e disciplinas'),projectTitle,projectNames,projectDisc,projectPct,projectAdd);
+$('pages').before(projectPanel);
+function refreshProjectNames(){projectNames.replaceChildren(...[...new Set([...reports.values(),current].filter(Boolean).flatMap(r=>r.pages.flat().map(s=>s.activity).filter(Boolean)))].map(n=>new Option(n,n)));}
+function recoverProjectPct(){const name=projectTitle.value.trim().toLocaleLowerCase('pt-BR');const rows=[current,...[...reports.values()].filter(r=>r!==current&&r.start<current.start).sort((a,b)=>b.start.localeCompare(a.start))].flatMap(r=>r.pages.flat().slice().reverse());const old=rows.find(s=>s.activity?.trim().toLocaleLowerCase('pt-BR')===name&&s.discipline===projectDisc.value&&String(s.progress??'')!=='');projectPct.value=old?.progress??'';}
+projectTitle.onfocus=refreshProjectNames;projectTitle.onchange=projectDisc.onchange=recoverProjectPct;
+projectAdd.onclick=()=>{if(!eligible)return;const name=projectTitle.value.trim();if(!name){projectTitle.focus();return;}if(!projectPct.validity.valid)return;const discipline=projectDisc.value;const pct=projectPct.value;const free=s=>!s.image&&!['date','company','place','description','activity','progress','serviceProgress'].some(k=>String(s[k]??'').trim());let pair=null;for(const page of current.pages){for(const i of [0,2])if(!pair&&free(page[i])&&free(page[i+1]))pair=[page[i],page[i+1]];}if(!pair){const page=emptyPage();current.pages.push(page);pair=page.slice(0,2);}const stamp=Date.now();for(const slot of pair)Object.assign(slot,{activity:name,discipline,progress:pct,progressUpdated:stamp});for(const slot of current.pages.flat())if(slot.activity===name&&slot.discipline===discipline){slot.progress=pct;slot.progressUpdated=stamp;}persist(current);renderEditor();refreshProjectNames();};
 $('add').onclick = () => {
   if (!eligible) return;
   current.pages.push(emptyPage());
