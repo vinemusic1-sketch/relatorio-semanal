@@ -1,4 +1,17 @@
-export function projectProgress(report){const m=new Map();for(const s of report.pages.flat()){const activity=s.activity?.trim(), location=s.place?.trim();const hasProgress=s.progress!=null&&String(s.progress).trim()!==''&&Number.isFinite(Number(s.progress));if(!activity&&!hasProgress)continue;const name=activity||(location?'Sem atividade · '+location:'Sem atividade identificada');const k=(activity?"activity:":"unassigned:")+name.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('pt-BR').replace(/\s+/g,' ');const item=m.get(k)||{name,value:null,date:'',updated:0,count:0};if(s.image)item.count++;const valid=s.progress!=null&&String(s.progress).trim()!==''&&Number.isFinite(Number(s.progress));const updated=s.progressUpdated||0;if(valid&& (item.value===null||updated>item.updated||updated===item.updated&&(s.date||'')>=item.date)){item.value=Math.max(0,Math.min(100,Number(s.progress)));item.date=s.date||'';item.updated=updated;}m.set(k,item);}return [...m.values()];}
+export function projectProgress(report){
+ const projects=new Map();
+ for(const slot of report.pages.flat()){
+  const name=String(slot.activity||'').trim();if(!name)continue;
+  const key=name.toLocaleLowerCase('pt-BR');const p=projects.get(key)||{name,count:0,disc:new Map()};
+  const discipline=String(slot.discipline||'').trim()||'Sem disciplina';const d=p.disc.get(discipline)||{name:discipline,value:null,updated:-1,count:0};
+  if(slot.image){p.count++;d.count++;}
+  const updated=Number(slot.progressUpdated)||0;
+  if(updated>=d.updated&&(slot.progressUpdated||String(slot.progress??'').trim()!=='')){d.value=String(slot.progress??'').trim()===''?null:Math.max(0,Math.min(100,Number(slot.progress)));d.updated=updated;}
+  p.disc.set(discipline,d);projects.set(key,p);
+ }
+ return [...projects.values()].flatMap(p=>{const ds=[...p.disc.values()];const valid=ds.filter(d=>Number.isFinite(d.value));const value=valid.length?Math.round(valid.reduce((a,d)=>a+d.value,0)/valid.length*10)/10:null;return [{name:p.name+' — Geral',value,count:p.count,summary:true},...ds.map(d=>({...d,name:p.name+' — '+d.name}))];});
+}
+
 const encoder = new TextEncoder();
 const bytes = value => encoder.encode(value);
 const jpeg = url => Uint8Array.from(atob(url.split(',')[1]), character => character.charCodeAt(0));
@@ -124,7 +137,7 @@ export async function renderSheets(report, fields, period, dateFormat) {
       ctx.strokeStyle=ink;
       ctx.lineWidth=1.5;
       ctx.stroke();
-      top=formTop+formHeight+28;const projects=projectProgress(report);const cols=Math.max(1,Math.ceil(projects.length/12)),rows=Math.ceil(projects.length/cols),cw=(R-L-40)/cols,rh=Math.min(78,900/Math.max(1,rows));const chartH=140+Math.max(1,rows)*rh;rounded(L,top,R-L,chartH,18);ctx.fillStyle='#f7f7fa';ctx.fill();ctx.strokeStyle=navyBlue;ctx.lineWidth=2;ctx.stroke();text('AVANÇO FÍSICO DOS PROJETOS',W/2,top+35,22,{bold:true,color:navyBlue,align:'center'});if(!projects.length)text('Nenhuma atividade registrada.',W/2,top+85,20,{align:'center'});projects.forEach((item,i)=>{const x=L+20+Math.floor(i/rows)*cw,y=top+65+(i%rows)*rh;const label=item.value===null?'Não informado':item.value+'%';text(item.name,x,y,17,{bold:true,color:navyBlue,max:cw-135});text(label,x+cw-12,y,16,{bold:true,color:navyBlue,align:'right'});if(item.value!==null){const bw=cw-25;rounded(x,y+8,bw,12,5);ctx.fillStyle='#dedbea';ctx.fill();ctx.save();ctx.clip();const g=ctx.createLinearGradient(x,0,x+bw,0);g.addColorStop(0,'#ff574d');g.addColorStop(.5,'#ffbc32');g.addColorStop(1,'#ceff00');ctx.fillStyle=g;ctx.fillRect(x,y+8,bw*item.value/100,12);ctx.restore();}text(item.count+' registros fotográficos',x,y+35,13,{color:'#77758a'});});const totals=[['Atividades',projects.length],['Fotografias',report.pages.flat().filter(s=>s.image).length],['Concluídas',projects.filter(s=>s.value===100).length]];totals.forEach(([label,n],i)=>{const x=L+(R-L)*(i+.5)/3;text(String(n),x,top+chartH-45,28,{bold:true,color:navyBlue,align:'center'});text(label,x,top+chartH-20,16,{color:navyBlue,align:'center'});});
+      top=formTop+formHeight+28;const projects=projectProgress(report);const cols=Math.max(1,Math.ceil(projects.length/12)),rows=Math.ceil(projects.length/cols),cw=(R-L-40)/cols,rh=Math.min(78,900/Math.max(1,rows));const chartH=140+Math.max(1,rows)*rh;rounded(L,top,R-L,chartH,18);ctx.fillStyle='#f7f7fa';ctx.fill();ctx.strokeStyle=navyBlue;ctx.lineWidth=2;ctx.stroke();text('AVANÇO FÍSICO — MÉDIA DAS DISCIPLINAS INFORMADAS',W/2,top+35,22,{bold:true,color:navyBlue,align:'center'});if(!projects.length)text('Nenhuma atividade registrada.',W/2,top+85,20,{align:'center'});projects.forEach((item,i)=>{const x=L+20+Math.floor(i/rows)*cw,y=top+65+(i%rows)*rh;const label=item.value===null?'Não informado':item.value+'%';text(item.name,x,y,17,{bold:true,color:navyBlue,max:cw-135});text(label,x+cw-12,y,16,{bold:true,color:navyBlue,align:'right'});if(item.value!==null){const bw=cw-25;rounded(x,y+8,bw,12,5);ctx.fillStyle='#dedbea';ctx.fill();ctx.save();ctx.clip();const g=ctx.createLinearGradient(x,0,x+bw,0);g.addColorStop(0,'#ff574d');g.addColorStop(.5,'#ffbc32');g.addColorStop(1,'#ceff00');ctx.fillStyle=g;ctx.fillRect(x,y+8,bw*item.value/100,12);ctx.restore();}text(item.count+' registros fotográficos',x,y+35,13,{color:'#77758a'});});const totals=[['Projetos',projects.filter(p=>p.summary).length],['Fotografias',report.pages.flat().filter(s=>s.image).length],['Concluídas',projects.filter(s=>s.summary&&s.value===100).length]];totals.forEach(([label,n],i)=>{const x=L+(R-L)*(i+.5)/3;text(String(n),x,top+chartH-45,28,{bold:true,color:navyBlue,align:'center'});text(label,x,top+chartH-20,16,{color:navyBlue,align:'center'});});
     }
 
     const bottom=1605;
@@ -173,7 +186,7 @@ export async function renderSheets(report, fields, period, dateFormat) {
         ctx.fillStyle=navyBlue; ctx.fillRect(x,ty+band+ph-1,w,2);
         const wl=text('Local: ',x+14,ty+28,21,{bold:true,color:neonGreen});
         text(slot.place ?? '',x+14+wl,ty+28,21,{bold:true,color:neonGreen,max:w-28-wl});
-        if(slot.activity?.trim()) text('Atividade: '+slot.activity,x+14,ty+47,14,{bold:true,color:'#ffffff',max:w-28});
+        if(slot.activity?.trim()) text('Projeto: '+slot.activity+(slot.discipline?' · '+slot.discipline:''),x+14,ty+47,14,{bold:true,color:'#ffffff',max:w-28});
         if(hasProgress(slot)){
           const p=Math.max(0,Math.min(100,Number(slot.progress)));
           const py=ty+40+(hasActivity?18:0);
@@ -446,7 +459,7 @@ export async function makeEditableWord(report,period,dateFormat,name) {
   const projects = projectProgress(report);
   const cols = Math.max(1,Math.ceil(projects.length/12)), rowsN = Math.ceil(projects.length/cols);
   const colW = (INNER-20)/cols, rh = Math.min(74,880/Math.max(1,rowsN));
-  const chart = [{fill:'#f7f7fa',h:50,rule:'exact',cells:[{w:INNER,v:'center',content:para(run('AVANÇO FÍSICO DOS PROJETOS',{bold:true,size:22,color:navyBlue}),{align:'center',line:28})}]}];
+  const chart = [{fill:'#f7f7fa',h:50,rule:'exact',cells:[{w:INNER,v:'center',content:para(run('AVANÇO FÍSICO — MÉDIA DAS DISCIPLINAS INFORMADAS',{bold:true,size:22,color:navyBlue}),{align:'center',line:28})}]}];
   if (!projects.length) chart.push({fill:'#f7f7fa',h:60,cells:[{w:INNER,v:'center',content:para(run('Nenhuma atividade registrada.',{size:20}),{align:'center',line:24})}]});
   for (let r=0; r<rowsN; r++) {
     const cells = [{w:10}];
@@ -462,7 +475,7 @@ export async function makeEditableWord(report,period,dateFormat,name) {
     cells.push({w:10});
     chart.push({fill:'#f7f7fa',h:rh,rule:'exact',cells});
   }
-  const totals = [['Atividades',projects.length],['Fotografias',report.pages.flat().filter(s => s.image).length],['Concluídas',projects.filter(s => s.value === 100).length]];
+  const totals = [['Projetos',projects.filter(p=>p.summary).length],['Fotografias',report.pages.flat().filter(s => s.image).length],['Concluídas',projects.filter(s => s.summary && s.value === 100).length]];
   chart.push({fill:'#f7f7fa',h:66,rule:'exact',cells:totals.map(([t,n],i) => ({w:i < 2 ? Math.round(INNER/3) : INNER-2*Math.round(INNER/3),v:'center',
     content:para(run(String(n),{bold:true,size:28,color:navyBlue}),{align:'center',line:32})+para(run(t,{size:16,color:navyBlue}),{align:'center',line:22})}))});
   const firstPage = pageHead()+spacer(14)+para(run('FORMULÁRIO',{bold:true,size:21}),{align:'center',line:34})+
@@ -495,7 +508,7 @@ export async function makeEditableWord(report,period,dateFormat,name) {
       const cards = [];
       for (const [i,s] of pair.entries()) {
         let band = para(run('Local: ',{bold:true,size:21,color:neonGreen})+run(s.place ?? '',{bold:true,size:21,color:neonGreen}),{line:28});
-        if (hasActivity) band += para(s.activity?.trim() ? run('Atividade: '+s.activity,{bold:true,size:14,color:'#ffffff'}) : '',{line:18});
+        if (hasActivity) band += para(s.activity?.trim() ? run('Projeto: '+s.activity+(s.discipline?' · '+s.discipline:''),{bold:true,size:14,color:'#ffffff'}) : '',{line:18});
         if (showProgress) {
           const p = hasProgress(s) ? Math.max(0,Math.min(100,Number(s.progress))) : null;
           band += para(p === null ? '' : run('Avanço '+p+'%',{bold:true,size:13,color:'#ffffff'})+tab+bar(wi-135,7,p,'band'),{line:18,tabs:[{align:'left',pos:111}]});
