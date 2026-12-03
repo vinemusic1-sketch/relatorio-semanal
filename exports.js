@@ -9,9 +9,22 @@ export function projectProgress(report){
   if(updated>=d.updated&&(slot.progressUpdated||String(slot.progress??'').trim()!=='')){d.value=String(slot.progress??'').trim()===''?null:Math.max(0,Math.min(100,Number(slot.progress)));d.updated=updated;}
   p.disc.set(discipline,d);projects.set(key,p);
  }
- return [...projects.values()].flatMap(p=>{const ds=[...p.disc.values()];const valid=ds.filter(d=>Number.isFinite(d.value));const value=valid.length?Math.round(valid.reduce((a,d)=>a+d.value,0)/valid.length*10)/10:null;return [{name:p.name+' — Geral',value,count:p.count,summary:true},...ds.map(d=>({...d,name:p.name+' — '+d.name}))];});
+ return [...projects.values()].flatMap(p=>{const ds=[...p.disc.values()];const valid=ds.filter(d=>d.name!=='Sem disciplina'&&Number.isFinite(d.value));const value=valid.length?Math.round(valid.reduce((a,d)=>a+d.value,0)/valid.length*10)/10:null;return [{name:p.name,value,count:p.count,summary:true},...ds.map(d=>({...d,name:p.name+' — '+d.name}))];});
 }
 
+export function groupedPages(report,keepEmpty=false){
+ const groups=new Map(),empty=[];
+ const blank=()=>({date:'',company:'',place:'',activity:'',discipline:'',description:'',progress:'',serviceProgress:'',image:null});
+ for(const slot of report.pages.flat()){
+  if(!slot.image&&!['date','company','place','activity','description','progress','serviceProgress','discipline'].some(k=>String(slot[k]??'').trim())){empty.push(slot);continue;}
+  const key=JSON.stringify([String(slot.activity||'').trim().toLocaleLowerCase('pt-BR'),String(slot.discipline||'').trim().toLocaleLowerCase('pt-BR')]);
+  if(!groups.has(key))groups.set(key,[]);groups.get(key).push(slot);
+ }
+ const pages=[];for(const group of groups.values())for(let i=0;i<group.length;i+=4){const p=group.slice(i,i+4);while(p.length<4)p.push(blank());pages.push(p);}
+ if(keepEmpty)for(let i=0;i<empty.length;i+=4){const p=empty.slice(i,i+4);while(p.length<4)p.push(blank());pages.push(p);}
+ return pages.length?pages:[[blank(),blank(),blank(),blank()]];
+}
+function summaryRows(report){const all=projectProgress(report);return [{name:'AVANÇO GERAL DOS PROJETOS',heading:true,value:null},...all.filter(x=>x.summary),{name:'AVANÇO POR DISCIPLINA',heading:true,value:null},...all.filter(x=>!x.summary)];}
 const encoder = new TextEncoder();
 const bytes = value => encoder.encode(value);
 const jpeg = url => Uint8Array.from(atob(url.split(',')[1]), character => character.charCodeAt(0));
@@ -137,7 +150,7 @@ export async function renderSheets(report, fields, period, dateFormat) {
       ctx.strokeStyle=ink;
       ctx.lineWidth=1.5;
       ctx.stroke();
-      top=formTop+formHeight+28;const projects=projectProgress(report);const cols=Math.max(1,Math.ceil(projects.length/12)),rows=Math.ceil(projects.length/cols),cw=(R-L-40)/cols,rh=Math.min(78,900/Math.max(1,rows));const chartH=140+Math.max(1,rows)*rh;rounded(L,top,R-L,chartH,18);ctx.fillStyle='#f7f7fa';ctx.fill();ctx.strokeStyle=navyBlue;ctx.lineWidth=2;ctx.stroke();text('AVANÇO FÍSICO — MÉDIA DAS DISCIPLINAS INFORMADAS',W/2,top+35,22,{bold:true,color:navyBlue,align:'center'});if(!projects.length)text('Nenhuma atividade registrada.',W/2,top+85,20,{align:'center'});projects.forEach((item,i)=>{const x=L+20+Math.floor(i/rows)*cw,y=top+65+(i%rows)*rh;const label=item.value===null?'Não informado':item.value+'%';text(item.name,x,y,17,{bold:true,color:navyBlue,max:cw-135});text(label,x+cw-12,y,16,{bold:true,color:navyBlue,align:'right'});if(item.value!==null){const bw=cw-25;rounded(x,y+8,bw,12,5);ctx.fillStyle='#dedbea';ctx.fill();ctx.save();ctx.clip();const g=ctx.createLinearGradient(x,0,x+bw,0);g.addColorStop(0,'#ff574d');g.addColorStop(.5,'#ffbc32');g.addColorStop(1,'#ceff00');ctx.fillStyle=g;ctx.fillRect(x,y+8,bw*item.value/100,12);ctx.restore();}text(item.count+' registros fotográficos',x,y+35,13,{color:'#77758a'});});const totals=[['Projetos',projects.filter(p=>p.summary).length],['Fotografias',report.pages.flat().filter(s=>s.image).length],['Concluídas',projects.filter(s=>s.summary&&s.value===100).length]];totals.forEach(([label,n],i)=>{const x=L+(R-L)*(i+.5)/3;text(String(n),x,top+chartH-45,28,{bold:true,color:navyBlue,align:'center'});text(label,x,top+chartH-20,16,{color:navyBlue,align:'center'});});
+      top=formTop+formHeight+28;const projects=summaryRows(report);const cols=Math.max(1,Math.ceil(projects.length/12)),rows=Math.ceil(projects.length/cols),cw=(R-L-40)/cols,rh=Math.min(78,900/Math.max(1,rows));const chartH=140+Math.max(1,rows)*rh;rounded(L,top,R-L,chartH,18);ctx.fillStyle='#f7f7fa';ctx.fill();ctx.strokeStyle=navyBlue;ctx.lineWidth=2;ctx.stroke();text('RESUMO FÍSICO — DISCIPLINAS INFORMADAS',W/2,top+35,22,{bold:true,color:navyBlue,align:'center'});if(!projects.length)text('Nenhuma atividade registrada.',W/2,top+85,20,{align:'center'});projects.forEach((item,i)=>{const x=L+20+Math.floor(i/rows)*cw,y=top+65+(i%rows)*rh;if(item.heading){text(item.name,x,y,19,{bold:true,color:navyBlue,max:cw-12});return;}const label=item.value===null?'Não informado':item.value+'%';text(item.name,x,y,17,{bold:true,color:navyBlue,max:cw-135});text(label,x+cw-12,y,16,{bold:true,color:navyBlue,align:'right'});if(item.value!==null){const bw=cw-25;rounded(x,y+8,bw,12,5);ctx.fillStyle='#dedbea';ctx.fill();ctx.save();ctx.clip();const g=ctx.createLinearGradient(x,0,x+bw,0);g.addColorStop(0,'#ff574d');g.addColorStop(.5,'#ffbc32');g.addColorStop(1,'#ceff00');ctx.fillStyle=g;ctx.fillRect(x,y+8,bw*item.value/100,12);ctx.restore();}text(item.count+' registros fotográficos',x,y+35,13,{color:'#77758a'});});const totals=[['Projetos',projects.filter(p=>p.summary).length],['Fotografias',report.pages.flat().filter(s=>s.image).length],['Concluídas',projects.filter(s=>s.summary&&s.value===100).length]];totals.forEach(([label,n],i)=>{const x=L+(R-L)*(i+.5)/3;text(String(n),x,top+chartH-45,28,{bold:true,color:navyBlue,align:'center'});text(label,x,top+chartH-20,16,{color:navyBlue,align:'center'});});
     }
 
     const bottom=1605;
@@ -456,17 +469,17 @@ export async function makeEditableWord(report,period,dateFormat,name) {
     {h:44,rule:'exact',cells:[fc(c[2],para(run(labels.summary+' ',{bold:true,size:17})+run(d.summary ?? '',{size:17}),{line:20}),{bottom:false}),
       fc(c[4]-c[2],para(run('Período: ',{bold:true,size:17})+run('de '+period,{size:17}),{line:20}),{right:false,bottom:false})]}
   ],{line:ink});
-  const projects = projectProgress(report);
+  const projects = summaryRows(report);
   const cols = Math.max(1,Math.ceil(projects.length/12)), rowsN = Math.ceil(projects.length/cols);
   const colW = (INNER-20)/cols, rh = Math.min(74,880/Math.max(1,rowsN));
-  const chart = [{fill:'#f7f7fa',h:50,rule:'exact',cells:[{w:INNER,v:'center',content:para(run('AVANÇO FÍSICO — MÉDIA DAS DISCIPLINAS INFORMADAS',{bold:true,size:22,color:navyBlue}),{align:'center',line:28})}]}];
+  const chart = [{fill:'#f7f7fa',h:50,rule:'exact',cells:[{w:INNER,v:'center',content:para(run('RESUMO FÍSICO — DISCIPLINAS INFORMADAS',{bold:true,size:22,color:navyBlue}),{align:'center',line:28})}]}];
   if (!projects.length) chart.push({fill:'#f7f7fa',h:60,cells:[{w:INNER,v:'center',content:para(run('Nenhuma atividade registrada.',{size:20}),{align:'center',line:24})}]});
   for (let r=0; r<rowsN; r++) {
     const cells = [{w:10}];
     for (let k=0; k<cols; k++) {
       const item = projects[k*rowsN+r];
       if (!item) { cells.push({w:colW}); continue; }
-      const pct = item.value === null ? 'Não informado' : item.value+'%';
+      if(item.heading){cells.push({w:colW,content:para(run(item.name,{bold:true,size:19,color:navyBlue}),{line:26})});continue;}const pct = item.value === null ? 'Não informado' : item.value+'%';
       cells.push({w:colW,content:
         para(run(item.name,{bold:true,size:17,color:navyBlue})+tab+run(pct,{bold:true,size:16,color:navyBlue}),{line:22,tabs:[{align:'right',pos:colW-12}]})+
         (item.value === null ? para('',{line:14}) : para(bar(colW-25,12,item.value,'project'),{line:14,before:2}))+
